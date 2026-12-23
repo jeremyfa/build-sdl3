@@ -2,6 +2,11 @@ name: Build SDL3
 
 on:
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Rebuild and replace the files of the release if it already exists'
+        type: boolean
+        default: false
   schedule:
     - cron: '0 0 * * *'  # Run every day at midnight UTC
   push:
@@ -33,7 +38,7 @@ jobs:
     outputs:
       sdl3_commit: ${{ steps.get-commit.outputs.sdl3_commit }}
       sdl3_commit_short: ${{ steps.get-commit.outputs.sdl3_commit_short }}
-      release_exists: ${{ steps.check-release.outputs.release_exists }}
+      should_build: ${{ steps.check-release.outputs.should_build }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v3
@@ -72,17 +77,17 @@ jobs:
 
           if [[ "$RELEASE_EXISTS" == "null" || "$RELEASE_EXISTS" == "" ]]; then
             echo "Release does not exist"
-            echo "release_exists=false" >> $GITHUB_OUTPUT
+            echo "should_build=true" >> $GITHUB_OUTPUT
           else
             echo "Release already exists with ID: $RELEASE_EXISTS"
-            echo "release_exists=true" >> $GITHUB_OUTPUT
+            echo "should_build=${{ inputs.force == true }}" >> $GITHUB_OUTPUT
           fi
 
   build-mac:
     name: Build SDL3 for macOS
     needs: [get-sdl3-commit]
-    # Only run if release doesn't exist
-    if: needs.get-sdl3-commit.outputs.release_exists == 'false'
+    # Only run if release doesn't exist, or if the rebuild is forced
+    if: needs.get-sdl3-commit.outputs.should_build == 'true'
     runs-on: macos-15
     steps:
       - name: Checkout Repository
@@ -134,11 +139,22 @@ jobs:
           retention-days: 7
 
   build-ios:
-    name: Build SDL3 for iOS
+    name: Build SDL3 for iOS (${{ matrix.variant }})
     needs: [get-sdl3-commit]
-    # Only run if release doesn't exist
-    if: needs.get-sdl3-commit.outputs.release_exists == 'false'
+    # Only run if release doesn't exist, or if the rebuild is forced
+    if: needs.get-sdl3-commit.outputs.should_build == 'true'
     runs-on: macos-15
+    strategy:
+      matrix:
+        include:
+          - variant: default
+            suffix: ''
+          - variant: camera
+            suffix: '-camera'
+          - variant: hidapi
+            suffix: '-hidapi'
+          - variant: camera-hidapi
+            suffix: '-camera-hidapi'
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v3
@@ -161,37 +177,38 @@ jobs:
       - name: Build SDL3 for iOS with specific commit
         env:
           SDL3_COMMIT: ${{ needs.get-sdl3-commit.outputs.sdl3_commit }}
+          SDL3_IOS_VARIANT: ${{ matrix.variant }}
         run: |
           echo "Building SDL3 for iOS with commit: $SDL3_COMMIT"
           ./build-sdl3-ios.sh
 
       - name: Check Build Output
         run: |
-          ls -la build/ios/universal/
-          find build/ios/universal -name "Headers" | xargs ls -la || true
+          ls -la build/ios/universal${{ matrix.suffix }}/
+          find build/ios/universal${{ matrix.suffix }} -name "Headers" | xargs ls -la || true
 
       - name: Create iOS Archive
         run: |
           # Create commit.txt file with the SDL3 commit hash
-          echo "${{ needs.get-sdl3-commit.outputs.sdl3_commit }}" > build/ios/universal/commit.txt
+          echo "${{ needs.get-sdl3-commit.outputs.sdl3_commit }}" > build/ios/universal${{ matrix.suffix }}/commit.txt
 
           # Create zip with contents directly at root
-          cd build/ios/universal
-          zip -r ../sdl3-ios-universal.zip *
+          cd build/ios/universal${{ matrix.suffix }}
+          zip -r ../sdl3-ios-universal${{ matrix.suffix }}.zip *
           cd ../../..
 
       - name: Upload iOS Archive
         uses: actions/upload-artifact@v4
         with:
-          name: sdl3-ios-universal
-          path: build/ios/sdl3-ios-universal.zip
+          name: sdl3-ios-universal${{ matrix.suffix }}
+          path: build/ios/sdl3-ios-universal${{ matrix.suffix }}.zip
           retention-days: 7
 
   build-windows:
     name: Build SDL3 for Windows
     needs: [get-sdl3-commit]
-    # Only run if release doesn't exist
-    if: needs.get-sdl3-commit.outputs.release_exists == 'false'
+    # Only run if release doesn't exist, or if the rebuild is forced
+    if: needs.get-sdl3-commit.outputs.should_build == 'true'
     runs-on: windows-2025
     strategy:
       matrix:
@@ -328,8 +345,8 @@ jobs:
   build-linux:
     name: Build SDL3 for Linux
     needs: [get-sdl3-commit]
-    # Only run if release doesn't exist
-    if: needs.get-sdl3-commit.outputs.release_exists == 'false'
+    # Only run if release doesn't exist, or if the rebuild is forced
+    if: needs.get-sdl3-commit.outputs.should_build == 'true'
     strategy:
       matrix:
         include:
@@ -402,8 +419,8 @@ jobs:
   build-android:
     name: Build SDL3 for Android
     needs: [get-sdl3-commit]
-    # Only run if release doesn't exist
-    if: needs.get-sdl3-commit.outputs.release_exists == 'false'
+    # Only run if release doesn't exist, or if the rebuild is forced
+    if: needs.get-sdl3-commit.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -478,8 +495,8 @@ jobs:
     needs: [get-sdl3-commit, build-mac, build-ios, build-windows, build-linux, build-android]
     runs-on: ubuntu-latest
     # Run on schedule, manual triggers, or push to main (but not PRs)
-    # And only if the release doesn't already exist
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.get-sdl3-commit.outputs.release_exists == 'false'
+    # And only if the release doesn't already exist, or if the rebuild is forced
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.get-sdl3-commit.outputs.should_build == 'true'
     # Add permissions specifically for this job
     permissions:
       contents: write
@@ -502,7 +519,8 @@ jobs:
 
           # Find and copy the artifacts (handle potential nested directories)
           find artifacts/sdl3-mac-universal -name "*.zip" -exec cp {} release-assets/sdl3-mac-universal.zip \;
-          find artifacts/sdl3-ios-universal -name "*.zip" -exec cp {} release-assets/sdl3-ios-universal.zip \;
+          # iOS variants (default, camera, hidapi, camera-hidapi)
+          find artifacts/sdl3-ios-universal* -name "*.zip" -exec cp {} release-assets/ \;
           find artifacts/sdl3-windows-x64 -name "*.zip" -exec cp {} release-assets/sdl3-windows-x64.zip \;
           find artifacts/sdl3-windows-arm64 -name "*.zip" -exec cp {} release-assets/sdl3-windows-arm64.zip \;
           # Copy Linux artifacts (.tar.gz files)
@@ -542,8 +560,16 @@ jobs:
           # Get the files to upload
           RELEASE_FILES=$(find release-assets -name "*.zip" -o -name "*.tar.gz" -o -name "commit.txt" | tr '\n' ' ')
 
+          TAG="sdl3-${{ needs.get-sdl3-commit.outputs.sdl3_commit_short }}"
+
+          # Forced rebuild: replace the files of the existing release
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" $RELEASE_FILES --clobber
+            exit 0
+          fi
+
           # Create release with GitHub CLI
-          gh release create "sdl3-${{ needs.get-sdl3-commit.outputs.sdl3_commit_short }}" \
+          gh release create "$TAG" \
             --title "SDL3 ${{ steps.date.outputs.date }} (${{ needs.get-sdl3-commit.outputs.sdl3_commit_short }})" \
             --notes "Automated build of SDL3 from commit [${{ needs.get-sdl3-commit.outputs.sdl3_commit }}](https://github.com/libsdl-org/SDL/commit/${{ needs.get-sdl3-commit.outputs.sdl3_commit }})
 
@@ -551,7 +577,7 @@ jobs:
 
             This release provides prebuilt binaries for:
             - macOS (Universal)
-            - iOS (ARM64 device + ARM64/x86_64 simulator)
+            - iOS (ARM64 device + ARM64/x86_64 simulator), with variants including camera and/or HIDAPI support
             - Windows (x64 and ARM64)
             - Linux (x64 and ARM64)
             - Android (multiple NDK versions, all architectures as both static and shared library)" \

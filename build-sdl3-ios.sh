@@ -33,12 +33,38 @@ if [ ! -d "SDL" ]; then
     source ./setup-sdl3-mac.sh
 fi
 
+# Camera and HIDAPI (Bluetooth) are optional: Apple requires every app that links
+# this code to declare a camera and Bluetooth usage, even when it is never called.
+# Without HIDAPI, game controllers still work through Apple's GameController framework.
+SDL3_IOS_VARIANT=${SDL3_IOS_VARIANT:-"default"}
+UNIVERSAL_DIR="build/ios/universal-$SDL3_IOS_VARIANT"
+case "$SDL3_IOS_VARIANT" in
+    default)
+        UNIVERSAL_DIR="build/ios/universal"
+        VARIANT_ARGS="-DSDL_CAMERA=OFF -DSDL_HIDAPI=OFF"
+        ;;
+    camera)
+        VARIANT_ARGS="-DSDL_CAMERA=ON -DSDL_HIDAPI=OFF"
+        ;;
+    hidapi)
+        VARIANT_ARGS="-DSDL_CAMERA=OFF -DSDL_HIDAPI=ON"
+        ;;
+    camera-hidapi)
+        VARIANT_ARGS="-DSDL_CAMERA=ON -DSDL_HIDAPI=ON"
+        ;;
+    *)
+        echo "Unknown SDL3_IOS_VARIANT: $SDL3_IOS_VARIANT (expected default, camera, hidapi or camera-hidapi)"
+        exit 1
+        ;;
+esac
+echo "iOS variant: $SDL3_IOS_VARIANT"
+
 # Create output directories
 mkdir -p build/ios/arm64
 mkdir -p build/ios/simulator-arm64
 mkdir -p build/ios/simulator-x86_64
 mkdir -p build/ios/simulator-combined
-mkdir -p build/ios/universal
+mkdir -p "$UNIVERSAL_DIR"
 
 # Build for iOS device (arm64)
 echo "Building SDL3 for iOS (arm64)..."
@@ -59,7 +85,8 @@ cmake .. -G Ninja \
     -DDEPLOYMENT_TARGET=16.0 \
     -DSDL_SHARED=ON \
     -DSDL_STATIC=OFF \
-    -DSDL_TESTS=OFF
+    -DSDL_TESTS=OFF \
+    $VARIANT_ARGS
 ninja
 
 # Create a framework for the device build
@@ -151,7 +178,8 @@ cmake .. -G Ninja \
     -DDEPLOYMENT_TARGET=16.0 \
     -DSDL_SHARED=ON \
     -DSDL_STATIC=OFF \
-    -DSDL_TESTS=OFF
+    -DSDL_TESTS=OFF \
+    $VARIANT_ARGS
 ninja
 
 # Create a framework for the simulator arm64 build
@@ -206,7 +234,8 @@ cmake .. -G Ninja \
     -DDEPLOYMENT_TARGET=16.0 \
     -DSDL_SHARED=ON \
     -DSDL_STATIC=OFF \
-    -DSDL_TESTS=OFF
+    -DSDL_TESTS=OFF \
+    $VARIANT_ARGS
 ninja
 
 # Create a framework for the simulator x86_64 build
@@ -272,17 +301,17 @@ xcodebuild -create-xcframework \
     -framework "build/ios/arm64/SDL3.framework" \
     -debug-symbols "$SCRIPT_DIR/build/ios/arm64/SDL3.framework.dSYM" \
     -framework "build/ios/simulator-combined/SDL3.framework" \
-    -output "build/ios/universal/SDL3.xcframework"
+    -output "$UNIVERSAL_DIR/SDL3.xcframework"
 
 # Create a standard include directory structure alongside the XCFramework
 echo "Creating standard include directory structure..."
-mkdir -p "build/ios/universal/include"
+mkdir -p "$UNIVERSAL_DIR/include"
 
 # Copy headers to the standard include structure
-cp -R SDL/include/* "build/ios/universal/include/"
+cp -R SDL/include/* "$UNIVERSAL_DIR/include/"
 
 # Create a README in the include directory explaining usage
-cat > "build/ios/universal/include/README.md" << EOL
+cat > "$UNIVERSAL_DIR/include/README.md" << EOL
 # SDL3 Headers for iOS
 
 These headers are organized in a standard structure for cross-platform consistency.
@@ -313,16 +342,17 @@ Both approaches will work, but the first is recommended for cross-platform consi
 EOL
 
 # Create a build info file
-echo "SDL3 for iOS (Universal)" > build/ios/universal/build_info.txt
-echo "Configuration: Release" >> build/ios/universal/build_info.txt
-echo "Architectures: arm64 (device), arm64/x86_64 (simulator)" >> build/ios/universal/build_info.txt
-echo "Format: XCFramework" >> build/ios/universal/build_info.txt
-echo "Deployment Target: 16.0+" >> build/ios/universal/build_info.txt
+echo "SDL3 for iOS (Universal)" > "$UNIVERSAL_DIR/build_info.txt"
+echo "Variant: $SDL3_IOS_VARIANT" >> "$UNIVERSAL_DIR/build_info.txt"
+echo "Configuration: Release" >> "$UNIVERSAL_DIR/build_info.txt"
+echo "Architectures: arm64 (device), arm64/x86_64 (simulator)" >> "$UNIVERSAL_DIR/build_info.txt"
+echo "Format: XCFramework" >> "$UNIVERSAL_DIR/build_info.txt"
+echo "Deployment Target: 16.0+" >> "$UNIVERSAL_DIR/build_info.txt"
 
 # Get the current SDL3 commit hash
 cd SDL
 CURRENT_SDL3_COMMIT=$(git rev-parse HEAD)
-echo "SDL3 Commit: $CURRENT_SDL3_COMMIT" >> ../build/ios/universal/build_info.txt
+echo "SDL3 Commit: $CURRENT_SDL3_COMMIT" >> "../$UNIVERSAL_DIR/build_info.txt"
 cd ..
 
 echo "iOS build complete! Frameworks are available in:"
@@ -330,4 +360,4 @@ echo "  - build/ios/arm64/SDL3.framework (for iOS devices)"
 echo "  - build/ios/simulator-arm64/SDL3.framework (for ARM64 simulators)"
 echo "  - build/ios/simulator-x86_64/SDL3.framework (for x86_64 simulators)"
 echo "  - build/ios/simulator-combined/SDL3.framework (combined simulators with both arm64 and x86_64)"
-echo "  - build/ios/universal/SDL3.xcframework (XCFramework for all platforms)"
+echo "  - $UNIVERSAL_DIR/SDL3.xcframework (XCFramework for all platforms)"
