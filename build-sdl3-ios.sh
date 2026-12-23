@@ -115,8 +115,12 @@ cat > "$SCRIPT_DIR/build/ios/arm64/SDL3.framework/Info.plist" << EOF
     <string>SDL3</string>
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
     <key>CFBundleVersion</key>
     <string>1.0</string>
+    <key>MinimumOSVersion</key>
+    <string>16.0</string>
 </dict>
 </plist>
 EOF
