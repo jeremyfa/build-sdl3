@@ -49,12 +49,17 @@ cmake .. -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE=../../ios.toolchain.cmake \
     -DCMAKE_BUILD_TYPE=Release \
     -DPLATFORM=OS64 \
+    -DCMAKE_C_FLAGS_RELEASE=-g \
+    -DCMAKE_CXX_FLAGS_RELEASE=-g \
+    -DCMAKE_OBJC_FLAGS_RELEASE=-g \
+    -DCMAKE_OBJCXX_FLAGS_RELEASE=-g \
     -DENABLE_BITCODE=OFF \
     -DENABLE_ARC=ON \
     -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
     -DDEPLOYMENT_TARGET=16.0 \
     -DSDL_SHARED=ON \
-    -DSDL_STATIC=OFF
+    -DSDL_STATIC=OFF \
+    -DSDL_TESTS=OFF
 ninja
 
 # Create a framework for the device build
@@ -125,6 +130,12 @@ cat > "$SCRIPT_DIR/build/ios/arm64/SDL3.framework/Info.plist" << EOF
 </plist>
 EOF
 
+# Extract the debug symbols of the device build, needed to symbolicate crash
+# reports and to upload apps without warnings, then strip them from the binary
+echo "Generating dSYM..."
+dsymutil "$SCRIPT_DIR/build/ios/arm64/SDL3.framework/SDL3" -o "$SCRIPT_DIR/build/ios/arm64/SDL3.framework.dSYM"
+strip -S "$SCRIPT_DIR/build/ios/arm64/SDL3.framework/SDL3"
+
 # Build for iOS Simulator (arm64)
 echo "Building SDL3 for iOS Simulator (arm64)..."
 cd "$SCRIPT_DIR"
@@ -139,7 +150,8 @@ cmake .. -G Ninja \
     -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
     -DDEPLOYMENT_TARGET=16.0 \
     -DSDL_SHARED=ON \
-    -DSDL_STATIC=OFF
+    -DSDL_STATIC=OFF \
+    -DSDL_TESTS=OFF
 ninja
 
 # Create a framework for the simulator arm64 build
@@ -193,7 +205,8 @@ cmake .. -G Ninja \
     -DCMAKE_XCODE_ATTRIBUTE_ONLY_ACTIVE_ARCH=NO \
     -DDEPLOYMENT_TARGET=16.0 \
     -DSDL_SHARED=ON \
-    -DSDL_STATIC=OFF
+    -DSDL_STATIC=OFF \
+    -DSDL_TESTS=OFF
 ninja
 
 # Create a framework for the simulator x86_64 build
@@ -257,6 +270,7 @@ echo "Creating XCFramework..."
 cd "$SCRIPT_DIR"
 xcodebuild -create-xcframework \
     -framework "build/ios/arm64/SDL3.framework" \
+    -debug-symbols "$SCRIPT_DIR/build/ios/arm64/SDL3.framework.dSYM" \
     -framework "build/ios/simulator-combined/SDL3.framework" \
     -output "build/ios/universal/SDL3.xcframework"
 
